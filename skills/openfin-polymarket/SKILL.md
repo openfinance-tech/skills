@@ -4,7 +4,7 @@ author: OpenFinance
 homepage: https://openfinance.tech
 license: Proprietary
 version: 1.0.1
-description: Polymarket — research, pricing, trading, deposit/withdraw, and trader leaderboard via the OpenFinance backend. Use for ANY Polymarket task. Polymarket runs a per-EOA "deposit wallet" smart contract that holds pUSD and is the on-chain `maker` on every order — pUSD on the EOA is stranded for trading, and `/user/:address/*` lookups must use the deposit-wallet address (NOT the EOA). Always call `GET /agent/polymarket/deposit-wallet` first to resolve the right address — except for "my data" reads where the `/me/*` aliases inject the caller's address automatically. Triggers — events / markets / odds in politics / sports (IPL, FIFA, NBA, NFL, F1, UFC, cricket) / crypto / culture / entertainment, place / cancel orders (limit GTC/GTD, market FOK/FAK, batch), neg-risk multi-outcome markets, tick sizes, builder attribution, "where do I deposit on Polymarket / what's my Polymarket address", "withdraw / cash out from Polymarket to {chain}", "Polymarket leaderboard / top traders / best wallets / who's making money / where do I rank", "my positions / my activity / my trades / my closed positions", "what is wallet X doing on Polymarket", "X's positions / activity / trades", "claim my winnings", "redeem my Polymarket bet", "I won, cash out", "redeem all", "wrap my USDC.e to pUSD", "convert USDC.e", "make my winnings tradeable". Covers /agent/polymarket/* (events, markets, search, orderbook, price(s), spread, last-trade-price, trades, market/:id/{open-interest,volume,liquidity,trades}, user/:address/{positions,closed-positions,activity,trades,portfolio,pnl}, me/{positions,closed-positions,activity,trades,portfolio,pnl}, leaderboard, deposit-wallet, deposit-wallet/wrap-collateral, deposit-wallet/withdraw-and-bridge, redeem, redeem/all, order, order/market, orders, order/:id, order/:id/scoring, builder/*). Two collateral assets on the deposit wallet — **pUSD** (tradeable on the CLOB, withdrawable) and **USDC.e** (what some resolved-position payouts and some bridges arrive in — depends on the market's settlement collateral; wrap to pUSD via `/wrap-collateral` before trading / withdrawing). For leaderboard queries — DO NOT web-fetch; this tool has the data. Prerequisite — openfin-setup.
+description: Polymarket — research, pricing, trading, deposit/withdraw, and trader leaderboard via the OpenFinance backend. Use for ANY Polymarket task. Polymarket runs a per-EOA "deposit wallet" smart contract that holds pUSD and is the on-chain `maker` on every order — pUSD on the EOA is stranded for trading, and `/user/:address/*` lookups must use the deposit-wallet address (NOT the EOA). Always call `GET /agent/polymarket/deposit-wallet` first to resolve the right address — except for "my data" reads where the `/me/*` aliases inject the caller's address automatically. Triggers — events / markets / odds in politics / sports (IPL, FIFA, NBA, NFL, F1, UFC, cricket) / crypto / culture / entertainment, place / cancel orders (limit GTC/GTD, market FOK/FAK, batch), neg-risk multi-outcome markets, tick sizes, builder attribution, "where do I deposit on Polymarket / what's my Polymarket address", "withdraw / cash out from Polymarket to {chain}", "Polymarket leaderboard / top traders / best wallets / who's making money / where do I rank", "my positions / my activity / my trades / my closed positions", "what is wallet X doing on Polymarket", "X's positions / activity / trades", "claim my winnings", "redeem my Polymarket bet", "I won, cash out", "redeem all", "wrap my USDC.e to pUSD", "convert USDC.e", "make my winnings tradeable". Covers /agent/polymarket/* (events, markets, search, orderbook, price(s), spread, last-trade-price, trades, market/:id/{open-interest,volume,liquidity,trades}, user/:address/{positions,closed-positions,activity,trades,portfolio,pnl}, me/{positions,closed-positions,activity,trades,portfolio,pnl}, leaderboard, deposit-wallet, deposit-wallet/wrap-collateral, deposit-wallet/withdraw-and-bridge, withdrawals/:bridgeAddress/status, redeem, redeem/all, order, order/market, orders, order/:id, order/:id/scoring, builder/*). Two collateral assets on the deposit wallet — **pUSD** (tradeable on the CLOB, withdrawable) and **USDC.e** (what some resolved-position payouts and some bridges arrive in — depends on the market's settlement collateral; wrap to pUSD via `/wrap-collateral` before trading / withdrawing). For leaderboard queries — DO NOT web-fetch; this tool has the data. Prerequisite — openfin-setup.
 ---
 
 # Polymarket
@@ -48,13 +48,9 @@ requires:
    user before calling `/deposit-wallet/withdraw-and-bridge` if `amount`
    is omitted. `destRecipient` must be one of the caller's own wallets
    (resolve via `GET /agent/wallets` for EVM/Solana and
-   `/agent/polymarket/deposit-wallet` for the deposit wallet). For any
-   other address the server refuses it with
-   `EXTERNAL_RECIPIENT_NOT_ALLOWED` (403). Do not retry with another
-   address or another tool. Tell the user that agents can only move
-   funds between their own wallets, and that sending to someone else is
-   done on the Wallet page at https://openfinance.tech/wallet with a
-   code from their authenticator app.
+   `/agent/polymarket/deposit-wallet` for the deposit wallet); any other
+   address is refused (`EXTERNAL_RECIPIENT_NOT_ALLOWED`). To pay someone
+   else, the user uses the Wallet page at openfinance.tech/wallet.
 
 6. **Redeem all** — `/redeem/all` claims every redeemable position in
    one batch. Preview the count via
@@ -63,6 +59,21 @@ requires:
    that you've got the right `conditionId`.
 7. Surface any rejection (tick size, min notional, etc.) verbatim
    before retrying.
+8. **`"status": "pending"` means it WENT THROUGH — never resubmit.**
+   Withdraw, redeem, redeem-all, wrap, approvals and orders that need
+   approvals first all wait on Polymarket's relayer. If it hasn't
+   confirmed within ~45s the API returns **HTTP 202** with
+   `data.status: "pending"`, `transactionId`, maybe a `transactionHash`,
+   and `doNotResubmit: true`. The action was accepted and will almost
+   certainly land — calling it again repeats it (a second withdrawal).
+   Tell the user it's confirming, give the tx hash if there is one
+   (Polygonscan), and check the result a minute later with a read
+   (`GET /deposit-wallet`, `/me/positions`, `/me/activity`). If an
+   ORDER comes back pending, the order itself was NOT placed — only the
+   approvals or wallet setup it needed are confirming; place it again
+   once they have.
+   `data.status: "failed"` (HTTP 502) means it failed on chain and
+   nothing moved — that one is safe to retry after fixing the cause.
 
 ## Prerequisite (trading; reads are public)
 
@@ -71,6 +82,73 @@ requires:
    → check `pUSD.depositWallet > 0`. pUSD contract is
    `0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB` (V2 collateral; old
    USDC.e guidance is stale).
+
+### Funding an empty account
+
+A brand-new account reads `pUSD: {eoa: "0", depositWallet: "0"}` and
+`deployed: false`. Everything public still works — research, prices,
+orderbooks, other people's positions — so answer those normally; only
+order placement is blocked. Say what is missing and how to fix it
+rather than just reporting zero:
+
+1. **Bridge pUSD straight in via Relay — this is the best route.**
+   Relay can deliver **pUSD itself** to the deposit wallet from any
+   chain it supports, so the funds land trade-ready with no wrapping
+   step and nothing stranded in the wrong asset:
+
+   ```
+   destinationChainId:  137
+   destinationCurrency: 0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB  (pUSD)
+   recipient:           <data.depositWallet>
+   ```
+
+   Verified from Robinhood Chain, Base, Arbitrum and Ethereum.
+   Prefer this over bridging a stablecoin and converting after.
+
+2. Otherwise, send to **`data.depositWallet`** — NOT the EOA. The
+   deposit wallet is the on-chain `maker` on every order, so that is
+   the only address trading can draw from. Anything on the EOA shows
+   up as `pUSD.eoa` and is **stranded for trading**; flag it whenever
+   it appears. Quote the address exactly and let the user confirm it:
+   a transfer to the wrong address cannot be recovered.
+
+3. **Mind which USDC.** Polymarket's collateral is **USDC.e**
+   (`0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174`). Polygon-native USDC
+   (`0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359`) is a DIFFERENT token:
+   `/wrap-collateral` does not accept it, and it will sit in the
+   deposit wallet unusable. When bridging a stablecoin rather than
+   pUSD, name USDC.e explicitly as the destination currency instead of
+   letting the router pick "USDC".
+
+4. If USDC.e arrives (`usdce.depositWallet > 0`), call
+   `/wrap-collateral` to convert it to pUSD — USDC.e is not tradeable
+   on the CLOB directly.
+
+`deployed: false` is normally NOT a blocker: the address is already
+correct for receiving, and the first call that needs the proxy
+on-chain deploys it automatically.
+
+**Known exception — deployment is currently failing for newer
+accounts.** Polymarket's relayer can hold a registration for an EOA
+while no contract exists at the derived address, and it then refuses
+to deploy one ("deposit wallet already exists for signer …") while
+rejecting every batch against it ("deposit wallet … is not
+deployed"). Verified on 2026-10-20: every account that reached this
+flow up to May 2026 deployed correctly; none since August has. Our
+side has not changed — same factory, same implementation address
+(`0x58CA52eb…`), same derivation — so this is Polymarket-side state.
+
+If a wrap / withdraw / redeem fails with that registration error, do
+NOT retry: it is terminal until Polymarket reconciles their records.
+Tell the user their funds are safe at the deposit wallet and will be
+usable once it deploys, and that resolving it needs Polymarket
+support — with the EOA, the deposit-wallet address, and both error
+messages. Never send them to Polymarket's web UI to "deploy it
+manually"; that is not a thing they can do.
+
+Don't attempt an order against a zero balance to "see what happens" —
+it signs a real order and fails at the exchange, which tells the user
+nothing they couldn't have been told up front.
 
 ---
 
@@ -102,11 +180,27 @@ tokens with `token_id`), `min_tick_size`, `neg_risk`.
 - **`GET /last-trade-price/:tokenId`** — last executed price.
 - **`GET /trades/:marketSlug`** (`?limit&offset`) — recent trades by slug.
 
-### Market data (Data API)
+A binary market's two outcomes are complements, so their prices sum to
+~1. A last trade reported as `0.35` on a token whose book sits at
+`0.64/0.65` is the **other** side of that same trade, not a stale or
+wrong price — the two readings agree (`0.35 + 0.65 = 1.00`). Don't
+present it as a discrepancy or hedge about which to trust: quote the
+book for "what's it trading at", and when citing a last trade, say
+which outcome it belongs to.
 
-- **`GET /market/:conditionId/open-interest`** — TVL.
-- **`GET /market/:marketId/volume`** — historical volume.
-- **`GET /market/:marketId/liquidity`** — depth history.
+### Market data
+
+- **`GET /market/:conditionId/open-interest`** — TVL, as
+  `{ conditionId, value }` in USDC. Returns `null` when Polymarket does not
+  serve that market, which is NOT the same as zero — say "not available",
+  not "zero open interest".
+- **`GET /market/:marketId/volume`** — CURRENT volume totals, not a series:
+  `{ volume, volumeNum, volumeClob, volume24hr, volume1wk, volume1mo,
+  volume1yr }`. Takes the Gamma `marketId` (the numeric market id), NOT a
+  conditionId.
+- **`GET /market/:marketId/liquidity`** — a point-in-time depth SNAPSHOT,
+  not history: `{ liquidity, liquidityNum, liquidityClob, spread, bestBid,
+  bestAsk }`. Same `marketId` caveat.
 - **`GET /market/:marketId/trades`** — detailed trade history.
 
 ### User data — by deposit-wallet address
@@ -116,22 +210,35 @@ tokens with `token_id`), `min_tick_size`, `neg_risk`.
 for any address — use them for watchlists / leaderboard click-throughs
 / copy-trading dashboards, not just the caller.
 
+> **`offset` no longer pages.** These now run on Polymarket's Data API v2,
+> which is cursor-paged, so every listing returns the FIRST page sized by
+> `limit`. Asking for `offset=100` silently returns the same first page — to
+> show more, raise `limit`, don't offset. Do not tell the user you are on
+> "page 2".
+
 - **`GET /user/:address/positions`** — active positions. Filters:
   `sizeThreshold`, `redeemable`, `mergeable`, `sortBy`
-  (`CURRENT` / `INITIAL` / `TOKENS` / `CASHPNL` / `PERCENTPNL` /
-  `TITLE` / `RESOLVING` / `PRICE` / `AVGPRICE`), `sortDirection`,
-  `market`, `eventId`, `title`, `limit`, `offset`.
-- **`GET /user/:address/closed-positions`** — realized positions.
-  Adds `REALIZEDPNL` to the `sortBy` enum; same other filters.
+  (`CURRENT` / `TOKENS` / `CASHPNL` / `PERCENTPNL` / `PRICE` / `AVGPRICE` /
+  `REALIZEDPNL` / `TIMESTAMP`), `sortDirection`, `market`, `eventId`,
+  `title`, `limit`. `TITLE` and `RESOLVING` are no longer sortable and are
+  ignored if sent.
+- **`GET /user/:address/closed-positions`** — realized positions
+  (`currentSize` is `0`, with `realizedPnl` populated). Same filters.
 - **`GET /user/:address/activity`** — unified activity feed across
   `TRADE` / `SPLIT` / `MERGE` / `REDEEM` / `REWARD` / `CONVERSION` /
   `MAKER_REBATE` / `REFERRAL_REWARD`. Filters: `type` (one or more),
-  `side` (`BUY` / `SELL`), time-range, market/eventId, limit/offset.
+  `side` (`BUY` / `SELL`), time-range, market/eventId, `limit`.
 - **`GET /user/:address/trades`** — trade history. Filters:
   `takerOnly`, `filterType` + `filterAmount`, `market`, `eventId`,
-  `side`, `limit`, `offset`.
-- **`GET /user/:address/portfolio`** — total value, positions, PnL, win rate.
-- **`GET /user/:address/pnl`** — realized + unrealized + total PnL.
+  `side`, `limit`.
+- **`GET /user/:address/portfolio`** — `{ wallet, value }` only: the total
+  USD value of open positions. It does NOT return positions, PnL or a win
+  rate — use `/positions` and `/pnl` for those.
+- **`GET /user/:address/pnl`** — a PnL TIME SERIES, not a single figure:
+  `{ interval, fidelity, points[], wallet, sourceFidelity }`. Each point has
+  `timestamp`, `realizedPnl`, `unrealizedPnl`, `volume`, `tradeCount`, fees
+  and more. For "what's my PnL", read the LAST point, not the object itself.
+  Defaults to one month of daily points.
 
 #### Caller-scoped shortcut (`/me/*`)
 
@@ -171,11 +278,15 @@ NOT web-fetch.** Public, no auth.
 | biggest by volume / most active | `orderBy` | `VOL` |
 
 Other categories: `MENTIONS`, `WEATHER`, `ECONOMICS`, `TECH`, `FINANCE`.
-Also: `limit` (1..50, default 25), `offset` (0..1000), `user` (0x — narrow
-to one trader; pass deposit-wallet address, not EOA), `userName`.
+Also: `limit` (1..50, default 25).
 
-Each result: `{ rank, proxyWallet, userName, vol, pnl, profileImage,
-xUsername, verifiedBadge }`.
+`offset`, `user` and `userName` are NO LONGER supported on this listing and
+are ignored if sent — Data API v2 dropped them. To answer "where does wallet
+X rank", read the returned rows rather than filtering, or say it is not
+available rather than implying a filtered result.
+
+Each result: `{ rank, pnl, volume, verified, wallet, userName,
+profileImage, xUsername }`.
 
 ---
 
@@ -200,8 +311,7 @@ resolve `:address` for `/user/*` lookups.
 ```
 
 When the user asks "where do I send pUSD?", surface
-`data.depositWallet` together with the warning: only pUSD on Polygon, nothing
-else. When showing balance, sum
+`data.depositWallet`. When showing balance, sum
 `pUSD.depositWallet + usdce.depositWallet` for "Polymarket tradeable"
 total and flag the split — pUSD is trade-ready, USDC.e needs a wrap
 first. If `usdce.depositWallet > 0`, suggest `/wrap-collateral`
@@ -243,10 +353,18 @@ wallet first if it isn't deployed yet, same as `/wrap-collateral`.
 
 | Field | Type | Notes |
 |---|---|---|
-| `destChainId` | number \| string \| `"solana"` | **Required.** Chain ID — either `8453` or `"8453"` (backend normalizes). Use `"solana"` for Solana. |
-| `destToken` | string | **Required.** Token contract on the destination chain. |
-| `amount` | string | pUSD wei (6 decimals). Default = full deposit-wallet balance. |
-| `destRecipient` | string | Default = caller's EOA. Must be one of the caller's own wallets; any other address is refused by the server. |
+| `destChainId` | number \| string \| `"solana"` | **Required.** Chain ID — either `8453` or `"8453"` (backend normalizes). Use `"solana"` for Solana (the server converts it to the bridge's id). |
+| `destToken` | string | **Required.** Token contract on the destination chain (an SPL mint on Solana). |
+| `amount` | string | pUSD base units (6 decimals), a whole number: $2 = `"2000000"`, $12.50 = `"12500000"`. Omit for the full deposit-wallet balance (`"0"` is refused, not "everything"). |
+| `destRecipient` | string | Default = caller's EVM address, or on Solana the caller's Solana address. Must be one of the caller's own wallets, in the destination chain's format; anything else is refused. |
+
+**Minimum.** Polymarket's bridge sets a minimum per destination,
+currently **$2 on most chains**. The server refuses smaller amounts with
+`BELOW_MINIMUM` and nothing is sent, so tell the user the minimum
+before quoting. A balance under the minimum can't be withdrawn this way:
+suggest trading it or adding to it. Other refusals, all before anything
+moves: `UNSUPPORTED_DESTINATION` (the bridge doesn't pay out that token
+there) and `BRIDGE_REFUSED` (the bridge's own reason is in `message`).
 
 ```json
 {
@@ -254,14 +372,21 @@ wallet first if it isn't deployed yet, same as `/wrap-collateral`.
     "bridgeAddress": { "evm": "0x…", "svm": "…", "btc": "…", "note": "…" },
     "transfer":      { "txHash": "0x…", "from": "0x…", "to": "0x…", "pUsdAmount": "12.5" },
     "destination":   { "destChainId": 8453, "destToken": "0x…", "destRecipient": "0x…" },
+    "minimumUsd":    2,
+    "status":        { "bridgeAddress": "0x…", "url": "https://bridge.polymarket.com/status/0x…", "terminal": ["COMPLETED", "FAILED"] },
     "note":          "…"
   }
 }
 ```
 
-No status / requestId — Polymarket handles delivery off-platform. If
-funds don't arrive, surface `transfer.txHash` + `bridgeAddress.evm` and
-direct the user to Polymarket support.
+**Sent is not arrived.** Follow it with
+`GET /agent/polymarket/withdrawals/{status.bridgeAddress}/status` every
+10–30s until a `status` field in the response (per transaction, under
+`transactions`) says `COMPLETED` or `FAILED`; don't report the
+withdrawal as done before that. An empty transaction list means the
+bridge hasn't registered it yet; if it stays empty for several minutes,
+tell the user it may be stuck, give `transfer.txHash` and the bridge
+address, and point them to support.
 
 ### `POST /agent/polymarket/redeem` — claim winnings from one market
 
@@ -403,7 +528,7 @@ Single dispatch tool: `polymarket` with an `action` enum
 `get_user_positions`, `get_user_closed_positions`, `get_user_activity`,
 `get_user_trades`, `get_user_portfolio`, `get_user_pnl`,
 `get_market_stats`, `get_leaderboard`, `get_deposit_wallet`,
-`wrap_collateral`, `withdraw_and_bridge`, `redeem`, `redeem_all`,
+`wrap_collateral`, `withdraw_and_bridge`, `withdraw_status`, `redeem`, `redeem_all`,
 `place_order`, `place_market_order`, `place_orders`, `cancel`, …). Pass only the
 params each action documents. For "my data" reads the `/me/*` REST
 aliases save a deposit-wallet lookup — fetched via the same dispatch

@@ -211,14 +211,14 @@ accepts `"u"`; `"i"` and `"p"` return 400.
 - **`GET /market/perp-metas`** — Perp metadata across **all** perp DEXs.
   Each `universe` per DEX has `name`, `szDecimals`, `maxLeverage`,
   `marginTableId`, `isDelisted`. HIP-3 DEXs add tokenized equity perps
-  (`xyz:NVDA`, `xyz:TSLA`, …). Use to compute the numeric `a` index
-  + pull `szDecimals` before placing orders.
+  (`xyz:NVDA`, `xyz:TSLA`, …). Use for each market's exact `name`
+  (send it as `coin` when ordering).
 - **`GET /market/perp-categories`** — HIP-3 discovery. Returns
   `[[symbol, category], …]` where category ∈ `crypto`, `stocks`,
   `commodities`, `indices`, `fx`, `preipo`. Use for "list stock perps",
   "what FX HIP-3 perps exist", "show commodities", "preipo perps". To
-  place an order, look the symbol up in `/market/perp-metas` for its
-  asset index + `szDecimals`.
+  place an order, send the symbol as `coin` (e.g. `"xyz:NVDA"`); the
+  server resolves its asset id and `szDecimals`.
 - **`GET /market/spot-metas`** (`?dex=`) — Spot universe (token pairs)
   + per-pair contexts.
 - **`GET /market/l2-book/:coin`** — L2 orderbook (bids + asks at
@@ -286,7 +286,7 @@ required = sz * px                  # spot buy
 if unifiedFreeUSDC < required: walk the funding ladder
 ```
 
-Spot sells: read the base token's `total` from `/account/spot`.
+Spot sells: read the base token's `total` from `spotClearinghouseState.balances` in `/account`.
 
 #### Funding ladder (when short)
 
@@ -303,12 +303,12 @@ the funds.
 
 ### Place — `POST /agent/trading/orders`
 
-Body uses Hyperliquid's **single-letter** field names. Human-readable
-ones (`coin` / `is_buy` / `sz` / `limit_px` / `order_type` /
-`reduce_only`) appear only in GET responses; the **request side rejects
-them**.
+Body uses Hyperliquid's **single-letter** field names, plus **`coin`**
+(the market name). Other human-readable names (`is_buy` / `sz` /
+`limit_px` / `order_type` / `reduce_only`) appear only in GET responses;
+the **request side rejects them**.
 
-❌ **Wrong** — crashes with `Cannot read properties of undefined (reading 'limit')` because the validator reads `order.t.limit.tif`:
+❌ **Wrong** — refused with `BAD_ORDER` (`is_buy`/`sz`/`limit_px`/`order_type`/`reduce_only` are not request fields):
 
 ```json
 { "orders": [{ "coin": "xyz:NVDA", "is_buy": false, "sz": 0.052,
@@ -321,7 +321,7 @@ them**.
 ✅ **Right** — same trade, correct shape:
 
 ```json
-{ "orders": [{ "a": 110012, "b": false, "p": "384.96", "s": "0.052",
+{ "orders": [{ "coin": "xyz:NVDA", "b": false, "p": "384.96", "s": "0.052",
                "r": false,
                "t": { "limit": { "tif": "FrontendMarket" } } }],
   "grouping": "na" }
@@ -329,12 +329,25 @@ them**.
 
 Per-order fields:
 
-- **`a`** — numeric asset index (formula below). Main-DEX BTC=0, ETH=1, …;
-  HIP-3 e.g. `xyz:NVDA` = 110012. Never send a coin symbol.
+- **`coin`** — **the market name**. **Use `coin`; never compute `a`** —
+  a miscount trades a different market.
+  - Perps: exactly as in `/market/perp-metas` — `"ETC"`, `"kPEPE"`,
+    `"xyz:TSLA"`. A **bare name (`"HYPE"`) is always the PERP.** The
+    server also fills in the market's `szDecimals` and lot-rounds `p`/`s`.
+  - Spot: the pair — `"PURR/USDC"`, or `"@107"` as open orders show it.
+  - HIP-4 outcomes: `"#<encoding>"`, e.g. `"#351"`.
+
+  Unknown names → `UNKNOWN_COIN`. A different `a` or `szDecimals` sent
+  alongside → `ASSET_MISMATCH`. Wrong field names (`is_buy`, `sz`, …) →
+  `BAD_ORDER` naming the right one.
+- **`a`** — numeric asset id; still accepted instead of `coin`, never
+  needed.
 - **`b`** — `true` = buy, `false` = sell.
 - **`p`** — price; string is safest (`"65000"`). Always string for spot.
-- **`s`** — size, **string** in base-asset units (`"0.01"`), pre-rounded
-  to `szDecimals` (backend does NOT re-round size).
+- **`s`** — size, **string** in base-asset units (`"0.01"`). With a perp
+  `coin`, the server rounds it to the market's `szDecimals`; for spot,
+  round it yourself and pass the pair's `szDecimals` from the spot metas
+  (HIP-4 outcome shares have none: send `s` as a decimal string).
 - **`r`** — bool, reduce-only.
 - **`t`** — order type, exactly one branch:
   - `{ "limit": { "tif": "Gtc" | "Ioc" | "Alo" | "FrontendMarket" } }`
@@ -359,21 +372,17 @@ a primary order) | `"positionTpsl"` (attach TP/SL to existing position).
 > the backend asks for USDH; the user gets USDH by swapping USDC → USDH
 > on Hyperliquid spot, not by depositing.
 
-### Asset index formula (HIP-3 included)
+### Asset ids (only for spot and HIP-4)
 
-- Main-DEX perps: `a = index_in_meta` (BTC=0, ETH=1, …).
-- HIP-3 perps: `a = 100000 + perp_dex_index * 10000 + index_in_meta`.
-- Spot: `a = 10000 + spotInfo.index`.
-
-Pull `index_in_meta` from `/market/perp-metas` per-DEX, `perp_dex_index`
-from the `perpDexs` info call. Example: `xyz:NVDA` on
-`perp_dex_index=1`, `index_in_meta=12` → `a = 110012`. Reference:
+Perps (main dex and HIP-3): send `coin` and let the server resolve it.
+Spot and HIP-4 also go by `coin` (`"PURR/USDC"` or `"@107"`; `"#351"`);
+the numeric `a` is accepted but never needed. Reference:
 https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/asset-ids
 
 ### HIP-3 perps (tokenized equities, etc.)
 
-Same body as main DEX — same `a/b/p/s/r/t` fields. Only difference:
-`a` is a large offset index. The backend handles builder fee + signing
+Same body as main DEX: send `coin: "xyz:NVDA"` and the server resolves
+the id (a large offset index). The backend handles builder fee + signing
 internally; do not send a `builder` field. `FrontendMarket` is the
 typical TIF for stock perps.
 
@@ -418,8 +427,8 @@ asset id a = 100_000_000 + encoding      # 100000011 for outcome 1, Yes
   `amount` No shares of one outcome → mint `amount` Yes shares of every
   *other* outcome of the same question.
 
-To trade an outcome token directly, derive `a` via the encoding above
-and use the regular `place_order` / `cancel_order` / `modify_order`
+To trade an outcome token directly, send `coin: "#<encoding>"` (from
+the encoding above) and use the regular `place_order` / `cancel_order` / `modify_order`
 flow with `s` as a decimal-string size.
 
 ### Read
@@ -436,30 +445,37 @@ All four below accept `?address=0x…` to read another wallet's data.
 
 ### Cancel / modify
 
-- **`DELETE /agent/trading/orders`** body `{cancels: [{a, o}]}` —
-  `a` = numeric asset index, `o` = order ID. Batch-cancellable.
+- **`DELETE /agent/trading/orders`** body `{cancels: [{coin, o}]}` —
+  `coin` = the market name from the open order, `o` = order ID (`a`,
+  the numeric id, still works). Batch-cancellable.
 - **`PUT /agent/trading/orders/:oid`** body `{order: {…}}` — Modify;
   same order shape as place.
 
 ### TWAP
 
-- **`POST /agent/trading/twap`** — Place a TWAP that splits a large
-  trade into market slices over a duration. Returns `twapId`.
+- **`POST /agent/trading/twap`** body `{coin, b, s, m, r?, t?}` — Place a
+  TWAP that splits a large trade into market slices over a duration.
+  `coin` = market name, `b` = true buy / false sell, `s` = TOTAL size in
+  base units as a string, `m` = duration in minutes, `r` = reduce-only,
+  `t` = randomize timing (boolean, NOT an order type). Returns `twapId`.
 - **`GET /agent/trading/twap/fills`** — Slice executions across all
   TWAPs. Returns fills with parent `twapId`.
-- **`DELETE /agent/trading/twap/:twapId`** — Terminate; already-filled
-  slices remain settled.
+- **`DELETE /agent/trading/twap/:twapId?coin=ETC`** — Terminate (the
+  TWAP's market as `coin`, or `?asset=<id>`); already-filled slices
+  remain settled.
 
 ## Leverage & margin
 
-- **`POST /agent/trading/leverage`** body `{asset, isCross, leverage}` —
-  Set leverage + margin mode. `asset` = numeric index (same `a`).
-  `isCross: true` = shared cross pool, `false` = isolated per-position.
-  Symbol like `"xyz:NVDA"` returns `Failed to update leverage` — must
-  be numeric.
-- **`POST /agent/trading/margin`** body `{asset, isBuy, ntli}` — Add
-  (`ntli > 0`, lowers liquidation risk) or remove margin from an
-  isolated-margin position. Cross-margin positions don't accept this.
+- **`POST /agent/trading/leverage`** body `{coin, isCross, leverage}` —
+  Set leverage + margin mode. `coin` = the market name (`"ETC"`,
+  `"xyz:NVDA"`); the server resolves it. (`asset`, the numeric id, still
+  works.) `leverage` = whole number ≥ 1. **`isCross` is required**:
+  `true` = shared cross pool, `false` = isolated per-position.
+- **`POST /agent/trading/margin`** body `{coin, isBuy, amount}` — Add
+  (`amount > 0`, in USD, lowers liquidation risk) or remove (`amount <
+  0`) margin from an isolated-margin position. `isBuy` = `true` for a
+  LONG position, `false` for a SHORT (it is not add/remove).
+  Cross-margin positions don't accept this.
 
 ## Fills & funding
 
@@ -492,8 +508,9 @@ All four below accept `?address=0x…` to read another wallet's data.
   and don't surface the split in user replies (see Reply format).
 - Don't suggest onramp before reading the unified balance + checking
   other wallets.
-- Don't send a coin symbol as `a` (or as `asset` on `/leverage`,
-  `/margin`, cancel) — must be the numeric index.
+- Don't put a coin name in `a` (or `asset`): send it as `coin`
+  (orders, modify, cancel, TWAP, `/leverage`, `/margin`). For a cancel,
+  pass the open order's `coin` and `oid` as `{ "coin": "ETC", "o": 123 }`.
 
 ---
 
