@@ -100,7 +100,10 @@ Returns:
 ```
 
 Socials (`description`, `website`, `twitter`, `telegram`, `externalUrl`)
-are best-effort — omitted when the launch didn't set them.
+are best-effort — omitted when the launch didn't set them. `website`/
+`twitter`/`telegram` fall back to Codex's own indexed data when our own
+launch record doesn't have them; our stored value always wins when
+present, and Codex-sourced values aren't curated by us.
 
 To act on a token from the feed (quote / buy / sell), use `pool` as
 the `poolAddress` for the endpoints below. Always call
