@@ -3,7 +3,7 @@ name: openfin-polymarket
 author: OpenFinance
 homepage: https://openfinance.tech
 license: Proprietary
-version: 1.0.1
+version: 1.0.2
 description: Polymarket — research, pricing, trading, deposit/withdraw, and trader leaderboard via the OpenFinance backend. Use for ANY Polymarket task. Polymarket runs a per-EOA "deposit wallet" smart contract that holds pUSD and is the on-chain `maker` on every order — pUSD on the EOA is stranded for trading, and `/user/:address/*` lookups must use the deposit-wallet address (NOT the EOA). Always call `GET /agent/polymarket/deposit-wallet` first to resolve the right address — except for "my data" reads where the `/me/*` aliases inject the caller's address automatically. Triggers — events / markets / odds in politics / sports (IPL, FIFA, NBA, NFL, F1, UFC, cricket) / crypto / culture / entertainment, place / cancel orders (limit GTC/GTD, market FOK/FAK, batch), neg-risk multi-outcome markets, tick sizes, builder attribution, "where do I deposit on Polymarket / what's my Polymarket address", "withdraw / cash out from Polymarket to {chain}", "Polymarket leaderboard / top traders / best wallets / who's making money / where do I rank", "my positions / my activity / my trades / my closed positions", "what is wallet X doing on Polymarket", "X's positions / activity / trades", "claim my winnings", "redeem my Polymarket bet", "I won, cash out", "redeem all", "wrap my USDC.e to pUSD", "convert USDC.e", "make my winnings tradeable". Covers /agent/polymarket/* (events, markets, search, orderbook, price(s), spread, last-trade-price, trades, market/:id/{open-interest,volume,liquidity,trades}, user/:address/{positions,closed-positions,activity,trades,portfolio,pnl}, me/{positions,closed-positions,activity,trades,portfolio,pnl}, leaderboard, deposit-wallet, deposit-wallet/wrap-collateral, deposit-wallet/withdraw-and-bridge, withdrawals/:bridgeAddress/status, redeem, redeem/all, order, order/market, orders, order/:id, order/:id/scoring, builder/*). Two collateral assets on the deposit wallet — **pUSD** (tradeable on the CLOB, withdrawable) and **USDC.e** (what some resolved-position payouts and some bridges arrive in — depends on the market's settlement collateral; wrap to pUSD via `/wrap-collateral` before trading / withdrawing). For leaderboard queries — DO NOT web-fetch; this tool has the data. Prerequisite — openfin-setup.
 ---
 
@@ -48,9 +48,10 @@ requires:
    user before calling `/deposit-wallet/withdraw-and-bridge` if `amount`
    is omitted. `destRecipient` must be one of the caller's own wallets
    (resolve via `GET /agent/wallets` for EVM/Solana and
-   `/agent/polymarket/deposit-wallet` for the deposit wallet); any other
-   address is refused (`EXTERNAL_RECIPIENT_NOT_ALLOWED`). To pay someone
-   else, the user uses the Wallet page at openfinance.tech/wallet.
+   `/agent/polymarket/deposit-wallet` for the deposit wallet). Any
+   other address is refused with 403 `EXTERNAL_RECIPIENT_NOT_ALLOWED`
+   unless the person does it themselves on the Wallet page at
+   https://openfinance.tech/wallet, with their authenticator code; tell them that rather than retrying.
 
 6. **Redeem all** — `/redeem/all` claims every redeemable position in
    one batch. Preview the count via
@@ -112,7 +113,7 @@ rather than just reporting zero:
    it appears. Quote the address exactly and let the user confirm it:
    a transfer to the wrong address cannot be recovered.
 
-3. **Mind which USDC.** Polymarket's collateral is **USDC.e**
+3. **Mind which USDC.** The stablecoin that wraps into pUSD is **USDC.e**
    (`0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174`). Polygon-native USDC
    (`0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359`) is a DIFFERENT token:
    `/wrap-collateral` does not accept it, and it will sit in the
@@ -159,11 +160,14 @@ nothing they couldn't have been told up front.
 - **`GET /events`** — list events. Filters: `limit`, `offset`, `active`,
   `closed`, `archived`, `order`, `slug`, `tag_id`.
 - **`GET /events/:eventId`** / **`GET /events/slug/:slug`** — single event.
-- **`GET /events/:eventId/volume`** — real-time event volume.
+- **`GET /events/:eventId/volume`** — live taker volume for one event
+  (numeric event id): a total and one row per market, in shares. The event
+  itself already has `volume`, `volume24hr`, `volume1wk`, `liquidity`.
 - **`GET /markets`** — list markets. Filters: `limit`, `offset`, `active`,
   `closed`, `slug`, `market_id`, `token_id`, `condition_id`, `tag_id`,
   `liquidity_min`, `volume_min`, `start_date_min/max`, `end_date_min/max`.
-- **`GET /markets/:marketId`** / **`/slug/:slug`** / **`/cid/:conditionId`**.
+- **`GET /markets/:marketId`** / **`/slug/:slug`** / **`/cid/:conditionId`**
+  (the 0x… 32-byte condition id; 404 when no market has it).
 - **`GET /public-search?q=<query>`** — keyword search across events + markets.
 
 Every market response carries: `condition_id`, `tokens` (YES/NO outcome
@@ -174,11 +178,16 @@ tokens with `token_id`), `min_tick_size`, `neg_risk`.
 - **`GET /orderbook/:tokenId`** — bids + asks at price levels.
 - **`POST /orderbooks`** body `{tokenIds}` — batch orderbooks.
 - **`GET /price/mid/:tokenId`** — mid (probability 0..1).
-- **`GET /price/:tokenId?side=BUY|SELL`** — best buy/sell price.
-- **`GET /prices`** — mid for every active token (id → probability map).
+- **`GET /price/:tokenId?side=BUY|SELL`** — best buy/sell price. Without
+  `side`: `{ tokenId, BUY, SELL, mid }` in one call.
+- **`GET /prices?tokenIds=<id>,<id>,…`** — mid for each token given (up to
+  50; id → probability map). `tokenIds` is required: Polymarket has no
+  "every token" price call. To browse prices, `GET /markets` already has
+  `outcomePrices`, `bestBid`, `bestAsk` and `lastTradePrice` per market.
 - **`GET /spread/:tokenId`** — bid-ask spread.
 - **`GET /last-trade-price/:tokenId`** — last executed price.
-- **`GET /trades/:marketSlug`** (`?limit&offset`) — recent trades by slug.
+- **`GET /trades/:marketSlug`** (`?limit`) — recent trades by slug.
+  Cursor-paged: no `offset`; raise `limit` for more.
 
 A binary market's two outcomes are complements, so their prices sum to
 ~1. A last trade reported as `0.35` on a token whose book sits at
@@ -201,7 +210,8 @@ which outcome it belongs to.
 - **`GET /market/:marketId/liquidity`** — a point-in-time depth SNAPSHOT,
   not history: `{ liquidity, liquidityNum, liquidityClob, spread, bestBid,
   bestAsk }`. Same `marketId` caveat.
-- **`GET /market/:marketId/trades`** — detailed trade history.
+- **`GET /market/:marketId/trades`** (`?limit`) — detailed trade history.
+  `marketId` is the numeric Gamma id or the 0x… condition id.
 
 ### User data — by deposit-wallet address
 
@@ -356,7 +366,7 @@ wallet first if it isn't deployed yet, same as `/wrap-collateral`.
 | `destChainId` | number \| string \| `"solana"` | **Required.** Chain ID — either `8453` or `"8453"` (backend normalizes). Use `"solana"` for Solana (the server converts it to the bridge's id). |
 | `destToken` | string | **Required.** Token contract on the destination chain (an SPL mint on Solana). |
 | `amount` | string | pUSD base units (6 decimals), a whole number: $2 = `"2000000"`, $12.50 = `"12500000"`. Omit for the full deposit-wallet balance (`"0"` is refused, not "everything"). |
-| `destRecipient` | string | Default = caller's EVM address, or on Solana the caller's Solana address. Must be one of the caller's own wallets, in the destination chain's format; anything else is refused. |
+| `destRecipient` | string | Default = caller's EVM address, or on Solana the caller's Solana address. One of the caller's own wallets, in the destination chain's format (else 403 `EXTERNAL_RECIPIENT_NOT_ALLOWED`, or 400 `BAD_RECIPIENT` for the wrong format). |
 
 **Minimum.** Polymarket's bridge sets a minimum per destination,
 currently **$2 on most chains**. The server refuses smaller amounts with
@@ -471,8 +481,7 @@ All require `x-api-key: open_…`. Signing is EIP-712 server-side.
 ### Builder attribution (optional)
 
 If `POLYMARKET_BUILDER_CODE` is set server-side, orders are auto-tagged.
-Routes: `POST /builder/api-key`, `GET /builder/api-keys`,
-`DELETE /builder/api-key`, `GET /builder/trades`
+Route: `GET /builder/trades`
 (`?taker&maker&market&asset_id&next_cursor`).
 
 ---

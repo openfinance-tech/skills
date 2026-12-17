@@ -129,7 +129,7 @@ Returns `{ tokens: [{ platform, chain, mint, tradingVenue,
 quoteAsset, name, symbol, image, creator, creatorUserId?, createdAt,
 marketCapUsd, marketCapDisplay }], total, limit, offset }`.
 `marketCapUsd` (raw) + `marketCapDisplay` (compact — e.g. `"143K"`,
-`"2.5M"`, `"1.2B"`) come from Codex via Uniblock, enriched **only for
+`"2.5M"`, `"1.2B"`) come from Codex, enriched **only for
 the returned page** — not the full list. Both are `null` for very
 recently launched tokens Codex hasn't indexed yet; surface whichever
 is non-null.

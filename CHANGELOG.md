@@ -2,6 +2,19 @@
 
 Notable changes to the OpenFinance skills. Dates are UTC. The skills track the hosted API at `https://api.openfinance.tech/agent`, so most entries follow a backend release.
 
+## 1.2.0 (2026-12-18)
+
+Synced with the API changes live since 30 Nov 2026 (backend main `eb2fd66`).
+
+- **Data calls cost credits after a free daily allowance.** Token search, price, metadata and wallet balances are one lookup each (about 47 free a day, reset 00:00 UTC). Check `get_credits` before a big task. New errors: `DATA_CREDITS_EXHAUSTED` (402), `DATA_FREE_LIMIT_REACHED` (429), `BILLING_UNAVAILABLE` (503).
+- **On-chain reads come from Codex.** Uniblock and the `provider` / `includeRaw` / `exchange` options are gone; metadata and price take up to 25 tokens in one call; `/token/portfolio` now answers the same as `/token/balances` (no NFTs). Sends, and Jupiter's `taker`, `receiver` and `payer`, go only to the user's own wallets.
+- **Hyperliquid:** the account snapshot is keyed by dex (`clearinghouseState.native` for the main dex); the server rounds spot sizes too; open orders cover every dex; batch reads take 1 to 5 wallets; new `503 HYPERLIQUID_BUSY` when the request limit is used up.
+- **Polymarket:** USDC.e is what wraps into pUSD; `/prices` needs `tokenIds` (up to 50); trade lists are cursor-paged (no `offset`); clearer event volume, condition-id and price lookups.
+- **Relay:** an `EXACT_OUTPUT` / `EXPECTED_OUTPUT` execute (no approval) holds `slippageTolerance` to at most 300 bps (3%); quote fields with `EXACT_INPUT` on execute are refused with `400 APPROVAL_REQUIRED` (execute those with `{ approvalId }` only).
+- **On-ramp:** `currencyCode=sol` goes to the caller's Solana address.
+- **Setup and errors:** auth failures return `401` with a `data.code` (`key_invalid`, `key_inactive`, `no_credential`, `credential_malformed`); new `503 wallet_unavailable`; a key is shown only once, so a lost key is rotated. MCP tools take no `apiKey` argument.
+- Kept: only deposit pUSD on Polygon to the Polymarket deposit wallet.
+
 ## 1.1.0 (2026-11-30)
 
 Synced with the API changes live since 29 Nov 2026.
