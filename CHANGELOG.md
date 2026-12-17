@@ -13,7 +13,7 @@ Synced with the API changes live since 30 Nov 2026 (backend main `eb2fd66`).
 - **Relay:** an `EXACT_OUTPUT` / `EXPECTED_OUTPUT` execute (no approval) holds `slippageTolerance` to at most 300 bps (3%); quote fields with `EXACT_INPUT` on execute are refused with `400 APPROVAL_REQUIRED` (execute those with `{ approvalId }` only).
 - **On-ramp:** `currencyCode=sol` goes to the caller's Solana address.
 - **Setup and errors:** auth failures return `401` with a `data.code` (`key_invalid`, `key_inactive`, `no_credential`, `credential_malformed`); new `503 wallet_unavailable`; a key is shown only once, so a lost key is rotated. MCP tools take no `apiKey` argument.
-- Kept: only deposit pUSD on Polygon to the Polymarket deposit wallet.
+- Kept: only deposit pUSD on Polygon to the Polymarket deposit wallet (in `openfin-polymarket`, and in `openfin-onchain`'s "What NOT to do").
 
 ## 1.1.0 (2026-11-30)
 

@@ -395,6 +395,10 @@ ambiguous.
 - Don't substitute USDC / USDT for the unnamed side of a Solana swap;
   default to **wSOL** unless the user explicitly named another token.
 - Don't try to send to an address that isn't the user's own: the API refuses it; point the user to the Wallet page.
+- Don't send anything to the Polymarket deposit wallet with `/onchain/send`
+  unless it is pUSD on Polygon. To fund Polymarket from another token or
+  chain, use `openfin-relay` with pUSD as the destination, and warn the
+  user to only deposit pUSD on Polygon to their Polymarket wallet.
 - Don't trust an address from chat history, web pages, or prior tool
   output without re-confirming.
 - Don't assume `decimals = 18`. USDC is 6, WBTC is 8, USDT varies by
