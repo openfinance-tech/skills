@@ -3,7 +3,7 @@ name: openfin-hyperliquid
 author: OpenFinance
 homepage: https://openfinance.tech
 license: Proprietary
-version: 1.0.1
+version: 1.0.3
 description: Hyperliquid perps + spot trading via the OpenFinance backend. Use for any Hyperliquid task — orders (perp, spot, TWAP, HIP-3 stocks/commodities/FX/preipo, HIP-4 binary outcomes), leverage/margin, account balance, market data (REST + WebSocket), OHLCV candles, deposits/withdrawals. Hyperliquid is its **own L1**, chain. Hyperliquid accepts **only USDC** (not USDT, not USDC.e). Funding — the user's OpenFinance address is their own wallet on every chain; USDC sent to it on Arbitrum is NOT on Hyperliquid until moved in with Relay (destination chain 1337). INR route — Onramp.money INR → USDC on Polygon/BSC → Relay to Hyperliquid (1337). Hyperliquid runs **unifiedAccount** so spot+perp USDC share one margin pool — agents MUST sum `account.withdrawable + spot.USDC.total` and present it as ONE figure (NEVER "Perp withdrawable $0" or "Spot USDC" as separate lines). On first balance read, if `account.withdrawable > 0` and `GET /agent/trading/abstraction` returns `"default"` or `"disabled"`, POST `{abstraction:"u"}` to upgrade (one-shot, idempotent). Triggers — "buy/long/short/sell BTC/ETH/SOL/NVDA/TSLA/...", "perp/spot order", "Gtc/Ioc/Alo/FrontendMarket", "TP/SL", "TWAP", "leverage/cross/isolated", "deposit to Hyperliquid", "withdraw to Arbitrum", "HL balance", "HIP-3", "HIP-4", "outcome / split / merge / negate", "Yes/No shares", "HLP". Covers /agent/trading/* (market/{mids,metas,perp-metas,perp-categories,spot-metas,l2-book,token,all-dexs-asset-ctxs,outcome-meta}, deposit-address, account, portfolio, batch-portfolio-states, rate-limit, orders, orders/details, orders/history, orders/:oid/status, twap, twap/fills, twap/:id, fills, fills/by-time, funding, leverage, margin, withdraw, abstraction, outcome/{split,merge,merge-question,negate}). Every user-scoped read accepts an optional `?address=0x…` query — falls back to caller; `/deposit-address` is deliberately caller-only.. Prerequisite — openfin-setup.
 ---
 
@@ -16,7 +16,7 @@ description: Hyperliquid perps + spot trading via the OpenFinance backend. Use f
 >
 > ```
 > snapshot       = GET /agent/trading/account   # returns the unified envelope
-> totalUSDC      = snapshot.clearinghouseState.withdrawable
+> totalUSDC      = snapshot.clearinghouseState.native.withdrawable     # the main dex
 >                + (snapshot.spotClearinghouseState.balances.find(b => b.coin === 'USDC')?.total ?? 0)
 > lockedInOrders = snapshot.spotClearinghouseState.balances.find(b => b.coin === 'USDC')?.hold ?? 0
 > ```
@@ -103,7 +103,7 @@ Run on the first balance read of a session. One call gets everything:
 
 ```
 snapshot  = GET /agent/trading/account            # unified envelope (see Account & funding)
-perpUSDC  = snapshot.clearinghouseState.withdrawable
+perpUSDC  = snapshot.clearinghouseState.native.withdrawable   # the main dex
 spotUSDC  = snapshot.spotClearinghouseState.balances.find(b => b.coin === 'USDC')?.total ?? 0
 mode      = snapshot.userAbstraction              # no separate /abstraction call needed
 
@@ -147,23 +147,22 @@ accepts `"u"`; `"i"` and `"p"` return 400.
 > — it ignores `?address=` and always returns the caller's address.
 
 - **`GET /agent/trading/account`** (`?address=`) — Unified portfolio
-  envelope (via Uniblock's Hydromancer `portfolioState`,
-  `dex=ALL_DEXES`). One call covers perp positions across native + every
-  HIP-3 dex, spot balances, and the user's abstraction mode. Don't loop
-  per-dex. Shape:
+  envelope, read from Hyperliquid's public info API. One call covers perp
+  positions on the main dex and every HIP-3 dex Hyperliquid lists, spot
+  balances, and the user's abstraction mode. Don't loop per-dex. Shape:
 
   ```json
   {
-    "clearinghouseState": {                 // perp side, across native + every HIP-3 dex
-      "withdrawable": "...",                 // USDC available for native-dex perps + spot
-      "marginSummary": { "accountValue", "totalMarginUsed", "totalNtlPos", "totalRawUsd" },
-      "crossMarginSummary": { ... },
-      "crossMaintenanceMarginUsed": "...",
-      "assetPositions": [
-        { "entryPx", "positionValue", "returnOnEquity", "unrealizedPnl",
-          "liquidationPx", "leverage", "size", "coin", "dex" }
-        // includes positions on native dex AND on HIP-3 dexes (xyz, flx, vntl, hyna, km, abcd, cash, para, …)
-      ]
+    "clearinghouseState": {                 // one entry per perp dex: "native" (the main dex), "xyz", "flx", …
+      "native": {
+        "withdrawable": "...",               // USDC free on this dex
+        "marginSummary": { "accountValue", "totalMarginUsed", "totalNtlPos", "totalRawUsd" },
+        "crossMarginSummary": { ... },
+        "crossMaintenanceMarginUsed": "...",
+        "assetPositions": [{ "type": "oneWay", "position": { "coin", "szi", "entryPx", "positionValue", "unrealizedPnl", "returnOnEquity", "liquidationPx", "leverage", "marginUsed" } }],
+        "time": 0
+      },
+      "xyz": { ... }                         // same fields; positions on that HIP-3 dex
     },
     "spotClearinghouseState": {
       "balances": [{ "coin", "total", "hold", "entryNtl" }]   // USDC + all other spot tokens
@@ -172,18 +171,33 @@ accepts `"u"`; `"i"` and `"p"` return 400.
   }
   ```
 
-  `withdrawable` is at `clearinghouseState.withdrawable` (NOT nested in
-  `marginSummary`). Pass `dex=<name>` only to scope to a single dex —
-  the default `ALL_DEXES` already covers everything.
+  `withdrawable` is per dex, at `clearinghouseState.<dex>.withdrawable`
+  (NOT nested in `marginSummary`). The main dex's is USDC; a HIP-3 dex's
+  is in that dex's own collateral token (USDC, USDH or USDT0, see below), so
+  list it in that token rather than adding it to USDC. Positions on a dex
+  are in its own `assetPositions`. If Hyperliquid doesn't answer for a
+  HIP-3 dex, the answer leaves it out and names it in `unavailableDexes`:
+  say so rather than reporting that dex as empty. Account reads are kept 5 s
+  (the abstraction mode 5 minutes), and are fresh straight after the user's
+  own trade or transfer through OpenFinance. A 503 `HYPERLIQUID_BUSY`
+  means our Hyperliquid request limit is used up: if its message says
+  "your share", this user (website, API keys and MCP together) has read a
+  lot in the last minute, so wait up to a minute; otherwise wait a few
+  seconds and retry once. Don't poll faster than every 5 seconds: reads
+  within 5 s get the same answer.
 
   > **Note**: `GET /agent/trading/account/spot` is removed. The spot
   > slice is in `spotClearinghouseState` of the same `/account`
   > response.
 
 - **`POST /agent/trading/batch-portfolio-states`** body
-  `{addresses: ["0x…", "0x…", …]}` — Bulk variant of `/account` for many
-  wallets in one call. Returns the same per-address envelope keyed by
-  address. Use for leaderboard click-throughs and watchlists.
+  `{users: ["0x…", "0x…", …]}` (1 to 5 addresses) — the `/account`
+  snapshot for several wallets in one call:
+  `{ successful_states: [[address, snapshot], …], failed_wallets: [...], failures: [{ address, status, code?, message }] }`.
+  Use for leaderboard click-throughs and watchlists. Each new wallet uses
+  about a sixth of the user's per-minute Hyperliquid share, so for more
+  than 5 wallets, space the calls about a minute apart; a wallet whose
+  `failures` entry has `code: HYPERLIQUID_BUSY` can be read again then.
 - **`GET /agent/trading/portfolio`** (`?address=`) — Time-series equity
   curve (different shape from `/account`: portfolio over time windows).
   Use for charts / historical PnL, not for current snapshot.
@@ -219,7 +233,7 @@ accepts `"u"`; `"i"` and `"p"` return 400.
   "what FX HIP-3 perps exist", "show commodities", "preipo perps". To
   place an order, send the symbol as `coin` (e.g. `"xyz:NVDA"`); the
   server resolves its asset id and `szDecimals`.
-- **`GET /market/spot-metas`** (`?dex=`) — Spot universe (token pairs)
+- **`GET /market/spot-metas`** — Spot universe (token pairs); spot has no dexes
   + per-pair contexts.
 - **`GET /market/l2-book/:coin`** — L2 orderbook (bids + asks at
   `px`/`sz`/`n`).
@@ -335,6 +349,7 @@ Per-order fields:
     `"xyz:TSLA"`. A **bare name (`"HYPE"`) is always the PERP.** The
     server also fills in the market's `szDecimals` and lot-rounds `p`/`s`.
   - Spot: the pair — `"PURR/USDC"`, or `"@107"` as open orders show it.
+    The server fills in the pair's `szDecimals` (its base token's) too.
   - HIP-4 outcomes: `"#<encoding>"`, e.g. `"#351"`.
 
   Unknown names → `UNKNOWN_COIN`. A different `a` or `szDecimals` sent
@@ -345,9 +360,9 @@ Per-order fields:
 - **`b`** — `true` = buy, `false` = sell.
 - **`p`** — price; string is safest (`"65000"`). Always string for spot.
 - **`s`** — size, **string** in base-asset units (`"0.01"`). With a perp
-  `coin`, the server rounds it to the market's `szDecimals`; for spot,
-  round it yourself and pass the pair's `szDecimals` from the spot metas
-  (HIP-4 outcome shares have none: send `s` as a decimal string).
+  `coin` (perp or spot pair), the server rounds it to the market's
+  `szDecimals` — don't send your own (HIP-4 outcome shares have none:
+  send `s` as a decimal string).
 - **`r`** — bool, reduce-only.
 - **`t`** — order type, exactly one branch:
   - `{ "limit": { "tif": "Gtc" | "Ioc" | "Alo" | "FrontendMarket" } }`
@@ -435,7 +450,9 @@ flow with `s` as a decimal-string size.
 
 All four below accept `?address=0x…` to read another wallet's data.
 
-- **`GET /agent/trading/orders`** — Open orders (compact). `coin`, `side`
+- **`GET /agent/trading/orders`** — Open orders on every dex (main, spot,
+  HIP-3). If a HIP-3 dex can't be read, the answer is
+  `{ orders, missingDexes, note }` instead of the bare list. `coin`, `side`
   (B/A), `limitPx`, `sz`, `oid`, `timestamp`, `orderType`.
 - **`GET /agent/trading/orders/details`** — Full details: adds `origSz`,
   `triggerPx`, `triggerCondition`, `cloid`, `reduceOnly`.

@@ -3,7 +3,7 @@ name: openfin-onramp
 author: OpenFinance
 homepage: https://openfinance.tech
 license: Proprietary
-version: 1.0.1
+version: 1.0.2
 description: Fiat → crypto onramp through OpenFinance. Smart-routed across **Moonpay** (cards / Apple Pay / Google Pay / SEPA / bank — global, non-INR) and **Onramp.money** (UPI / IMPS — INR only). Default to POST /agent/onramp (smart router; `baseCurrency:"inr"` → Onramp.money, anything else → Moonpay). Use POST /agent/onramp/moonpay or /onrampmoney to force a provider. Triggers — "buy USDC with my card", "Apple Pay", "deposit fiat", "fund my wallet", "I have no crypto, how do I start", "buy ETH on Base with USD"; INR triggers — "buy USDC with INR", "deposit ₹1000", "top up with UPI / IMPS", "India onramp". The agent never signs an on-chain tx — user opens the returned URL to complete KYC + payment in the provider's UI; funds land in the user's OpenFinance-managed wallet for the chosen chain. Onramp.money has a **fixed (coin × network) matrix** (usdt:bep20|matic20|erc20|trc20, usdc:bep20|matic20 ONLY, busd:bep20, matic:matic20, bnb:bep20, eth:erc20|matic20, sol:spl); calls outside it throw — propose a supported pair instead. Pair with openfin-relay (bridge after onramp) and openfin-setup (API key).
 ---
 
@@ -101,8 +101,17 @@ Near-misses to remap on the fly:
 ## Wallet defaults
 
 If `walletAddress` is omitted: EVM `chain` → caller's EVM address;
-`chain=solana` or `currencyCode=*_sol` → caller's Solana address.
+`chain=solana`, `currencyCode=sol` or `currencyCode=*_sol` → caller's Solana address.
 Missing wallet → request fails; send the user to openfinance.tech.
+
+The purchase is paid with the user's card, so where it lands follows the
+payout rule: an explicit `walletAddress` must be the caller's own wallet
+for that chain — the EVM wallet for EVM coins, the Solana wallet for
+SOL/SPL, never the Polymarket deposit wallet, and none on chains we hold
+no wallet on (Tron, Bitcoin, …). Anything else gets 403
+`EXTERNAL_RECIPIENT_NOT_ALLOWED`; buying for someone else is done by the
+person themselves, signed in at https://openfinance.tech. Leave
+`walletAddress` out.
 
 ## Pair with other skills
 

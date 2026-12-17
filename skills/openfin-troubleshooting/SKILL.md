@@ -3,8 +3,8 @@ name: openfin-troubleshooting
 author: OpenFinance
 homepage: https://openfinance.tech
 license: Proprietary
-version: 1.0.1
-description: Error → fix lookup for the OpenFinance backend (Polymarket, Relay, Hyperliquid, Solana RPC, account-setup). Use the moment a call fails or returns an unexpected status. Triggers on the error signatures verbatim or paraphrased — Polymarket — "maker address not allowed", post-migration balance/allowance both reading 0, "allowance max but CLOB returns 0", "tick size", "order size below minimum"; Relay — "InstructionFallbackNotFound / Custom:101", "Blockhash not found", "401 No valid authorization signatures" or 412 on Solana execute, "User has no Solana wallet provisioned", "topupGas forced off"; Hyperliquid — "Insufficient margin / account value too low", "withdrawal not arriving on Arbitrum", WebSocket stale data, "price out of bounds". Read this BEFORE assuming a bug.
+version: 1.0.2
+description: Error → fix lookup for the OpenFinance backend (Polymarket, Relay, Hyperliquid, Solana RPC, account-setup). Use the moment a call fails or returns an unexpected status. Triggers on the error signatures verbatim or paraphrased — Polymarket — "maker address not allowed", post-migration balance/allowance both reading 0, "allowance max but CLOB returns 0", "tick size", "order size below minimum"; Relay — "InstructionFallbackNotFound / Custom:101", "Blockhash not found", "401 No valid authorization signatures" or 412 on Solana execute, "User has no Solana wallet provisioned", "topupGas forced off"; Hyperliquid — "Insufficient margin / account value too low", "withdrawal not arriving on Arbitrum", WebSocket stale data, "price out of bounds". Data calls — "DATA_CREDITS_EXHAUSTED", "DATA_FREE_LIMIT_REACHED", "BILLING_UNAVAILABLE", "out of credits for data calls". Read this BEFORE assuming a bug.
 ---
 
 # OpenFinance Troubleshooting
@@ -104,7 +104,7 @@ removed; the spot slice ships in the same envelope):
 
 ```
 snap     = GET /agent/trading/account
-perpUSDC = snap.clearinghouseState.withdrawable
+perpUSDC = snap.clearinghouseState.native.withdrawable   # the main dex
 spotUSDC = snap.spotClearinghouseState.balances.find(b => b.coin === 'USDC')?.total ?? 0
 mode     = snap.userAbstraction
 
@@ -139,11 +139,45 @@ not OpenFinance.
 Price bands ~5–10% from mid. Read mid via `GET /market/mids` and stay
 in-band; cross the book aggressively but inside the band.
 
+### `503` `HYPERLIQUID_BUSY` on a read
+
+Hyperliquid limits our server's requests per minute, and the backend keeps
+reads inside it so orders always go through. "...your share..." means this
+user has used a third of it in the last minute (the website, API keys and
+MCP count together): wait up to a minute, and poll less often (an account
+read is kept 5 s anyway). Otherwise the whole server is busy: wait a few
+seconds and retry once. Orders, cancels and transfers are never refused
+for this. A `504` `HYPERLIQUID_TIMEOUT` means Hyperliquid didn't answer
+within 10 s.
+
 ### WebSocket data stale
 
 Backend maintains a shared connection and auto-reconnects after 3s.
 The first few messages post-reconnect can be missing — retry the read.
 Persistent issue = outbound WS broken on the server host.
+
+## Data calls (token search, price, metadata, wallet balances)
+
+### `DATA_CREDITS_EXHAUSTED` (402)
+
+Today's free data (4,700 units, about 47 lookups) is used up and the
+user's credits are at zero. Nothing ran and nothing was charged.
+Don't retry. Show the message word for word: it says free data comes
+back at 00:00 UTC and links to https://openfinance.tech/chat?credits=buy
+to load credits. Until then, keep working from data you already have
+(addresses and prices from earlier in the conversation).
+`get_credits` (or `GET /agent/chat/credits/balance`) shows what is left.
+
+### `DATA_FREE_LIMIT_REACHED` (429)
+
+Only while charging is switched off: the day's free cap on data calls is
+reached. Don't retry before 00:00 UTC.
+
+### `BILLING_UNAVAILABLE` (503)
+
+The call couldn't be billed for a moment (a database hiccup), so it
+wasn't run. Retry once after a minute. If it repeats, tell the user and
+stop.
 
 ## General
 
@@ -155,3 +189,6 @@ Persistent issue = outbound WS broken on the server host.
    Don't trust "on-chain says X" without checking the service.
 3. **Read errors verbatim** — `Custom:101` vs `Custom:6000` map to
    exactly one fix each. Don't paraphrase before looking up.
+4. **Data calls refused** (token search, price, metadata, wallet
+   balances): see "Data calls" above. Nothing ran: never retry a 402
+   or 429, show the message word for word.
