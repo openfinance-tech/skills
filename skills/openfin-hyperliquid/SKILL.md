@@ -3,7 +3,7 @@ name: openfin-hyperliquid
 author: OpenFinance
 homepage: https://openfinance.tech
 license: Proprietary
-version: 1.0.3
+version: 1.0.4
 description: Hyperliquid perps + spot trading via the OpenFinance backend. Use for any Hyperliquid task — orders (perp, spot, TWAP, HIP-3 stocks/commodities/FX/preipo, HIP-4 binary outcomes), leverage/margin, account balance, market data (REST + WebSocket), OHLCV candles, deposits/withdrawals. Hyperliquid is its **own L1**, chain. Hyperliquid accepts **only USDC** (not USDT, not USDC.e). Funding — the user's OpenFinance address is their own wallet on every chain; USDC sent to it on Arbitrum is NOT on Hyperliquid until moved in with Relay (destination chain 1337). INR route — Onramp.money INR → USDC on Polygon/BSC → Relay to Hyperliquid (1337). Hyperliquid runs **unifiedAccount** so spot+perp USDC share one margin pool — agents MUST sum `account.withdrawable + spot.USDC.total` and present it as ONE figure (NEVER "Perp withdrawable $0" or "Spot USDC" as separate lines). On first balance read, if `account.withdrawable > 0` and `GET /agent/trading/abstraction` returns `"default"` or `"disabled"`, POST `{abstraction:"u"}` to upgrade (one-shot, idempotent). Triggers — "buy/long/short/sell BTC/ETH/SOL/NVDA/TSLA/...", "perp/spot order", "Gtc/Ioc/Alo/FrontendMarket", "TP/SL", "TWAP", "leverage/cross/isolated", "deposit to Hyperliquid", "withdraw to Arbitrum", "HL balance", "HIP-3", "HIP-4", "outcome / split / merge / negate", "Yes/No shares", "HLP". Covers /agent/trading/* (market/{mids,metas,perp-metas,perp-categories,spot-metas,l2-book,token,all-dexs-asset-ctxs,outcome-meta}, deposit-address, account, portfolio, batch-portfolio-states, rate-limit, orders, orders/details, orders/history, orders/:oid/status, twap, twap/fills, twap/:id, fills, fills/by-time, funding, leverage, margin, withdraw, abstraction, outcome/{split,merge,merge-question,negate}). Every user-scoped read accepts an optional `?address=0x…` query — falls back to caller; `/deposit-address` is deliberately caller-only.. Prerequisite — openfin-setup.
 ---
 
@@ -182,9 +182,10 @@ accepts `"u"`; `"i"` and `"p"` return 400.
   own trade or transfer through OpenFinance. A 503 `HYPERLIQUID_BUSY`
   means our Hyperliquid request limit is used up: if its message says
   "your share", this user (website, API keys and MCP together) has read a
-  lot in the last minute, so wait up to a minute; otherwise wait a few
-  seconds and retry once. Don't poll faster than every 5 seconds: reads
-  within 5 s get the same answer.
+  lot in the last minute while the server was busy. Either way the
+  message, `retryAfter` and the `Retry-After` header say how many seconds
+  to wait at least: wait that long, then retry once. Don't poll faster
+  than every 5 seconds: account reads within 5 s get the same answer.
 
   > **Note**: `GET /agent/trading/account/spot` is removed. The spot
   > slice is in `spotClearinghouseState` of the same `/account`
@@ -320,7 +321,10 @@ the funds.
 Body uses Hyperliquid's **single-letter** field names, plus **`coin`**
 (the market name). Other human-readable names (`is_buy` / `sz` /
 `limit_px` / `order_type` / `reduce_only`) appear only in GET responses;
-the **request side rejects them**.
+the **request side rejects them**. One request takes at most 100 orders:
+more is refused with `400` before anything is sent, so split the rest
+into further requests. When splitting, keep an order and its TP/SL (a
+`normalTpsl` group) together in one request.
 
 ❌ **Wrong** — refused with `BAD_ORDER` (`is_buy`/`sz`/`limit_px`/`order_type`/`reduce_only` are not request fields):
 
@@ -451,11 +455,11 @@ flow with `s` as a decimal-string size.
 All four below accept `?address=0x…` to read another wallet's data.
 
 - **`GET /agent/trading/orders`** — Open orders on every dex (main, spot,
-  HIP-3). If a HIP-3 dex can't be read, the answer is
-  `{ orders, missingDexes, note }` instead of the bare list. `coin`, `side`
-  (B/A), `limitPx`, `sz`, `oid`, `timestamp`, `orderType`.
-- **`GET /agent/trading/orders/details`** — Full details: adds `origSz`,
-  `triggerPx`, `triggerCondition`, `cloid`, `reduceOnly`.
+  HIP-3), always as a plain list (the older `{ orders, missingDexes, note }`
+  answer is gone). `coin`, `side` (B/A), `limitPx`, `sz`, `oid`,
+  `timestamp`, `origSz`, plus `reduceOnly` and `cloid` when set.
+- **`GET /agent/trading/orders/details`** — Full details, also a plain
+  list: adds `orderType`, `triggerPx`, `triggerCondition`.
 - **`GET /agent/trading/orders/history`** — Filled / cancelled /
   rejected. Adds `statusMsg`, `filledSz`, `avgFillPx`, `cloid`.
 - **`GET /agent/trading/orders/:oid/status`** — Single order status.
@@ -464,7 +468,9 @@ All four below accept `?address=0x…` to read another wallet's data.
 
 - **`DELETE /agent/trading/orders`** body `{cancels: [{coin, o}]}` —
   `coin` = the market name from the open order, `o` = order ID (`a`,
-  the numeric id, still works). Batch-cancellable.
+  the numeric id, still works). Batch-cancellable, at most 100 cancels
+  per request: more is refused with `400` before anything is sent, so
+  split the rest into further requests.
 - **`PUT /agent/trading/orders/:oid`** body `{order: {…}}` — Modify;
   same order shape as place.
 

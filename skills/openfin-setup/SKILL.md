@@ -3,7 +3,7 @@ name: openfin-setup
 author: OpenFinance
 homepage: https://openfinance.tech
 license: Proprietary
-version: 1.0.1
+version: 1.0.2
 description: Auth check for the OpenFinance backend — confirms an API key is available before any other OpenFinance skill runs. Use FIRST whenever the user is about to call any /agent/* route (Polymarket, Hyperliquid, Relay), is hitting 401/412, or hasn't traded yet in this session. Triggers on "how do I get started", "Authentication failed", "key_invalid", "no_server_wallet", "401/412 from /agent/*", "set up OpenFinance", or any first call into a trading skill. Resolves the key from `OPENFINANCE_API_KEY` (or equivalent env / user-supplied value), confirms the format (`open_…`), verifies via GET /agent/wallets, and otherwise points the user to https://openfinance.tech to issue one.
 ---
 
@@ -78,7 +78,7 @@ Expected:
 
 ## Auth header on every call
 
-All `/agent/*` routes (except public Polymarket reads) take:
+All `/agent/*` routes (except public reads, such as most of Polymarket's) take:
 
 ```http
 x-api-key: open_…

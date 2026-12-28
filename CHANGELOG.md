@@ -2,6 +2,14 @@
 
 Notable changes to the OpenFinance skills. Dates are UTC. The skills track the hosted API at `https://api.openfinance.tech/agent`, so most entries follow a backend release.
 
+## 1.2.1 (2026-12-28)
+
+Synced with the API changes live on 28 Dec 2026 (backend main `a0864b2`).
+
+- **Hyperliquid:** `GET /agent/trading/orders` and `/orders/details` always answer a plain list (the `{ orders, missingDexes, note }` answer is gone). One request takes at most 100 orders or 100 cancels; more is refused with `400` before anything is sent. A `503 HYPERLIQUID_BUSY` says how long to wait in `retryAfter` and the `Retry-After` header.
+- **Polymarket:** `GET /events` and `GET /markets` need `x-api-key` (a read-only key is enough); search and single events or markets stay public. Keep `limit` at 5 or under on `/events`; a busy large read answers `503 large_read_busy` with `Retry-After`. Markets carry `version` (`"v1"` or `"v2"`); `"v2"` markets take the outcome's id from `positionIds`, redeem to pUSD, and refuse with `NOT_RESOLVED` or `NOTHING_TO_REDEEM` before anything is sent.
+- **Setup:** wording for which reads are public.
+
 ## 1.2.0 (2026-12-18)
 
 Synced with the API changes live since 30 Nov 2026 (backend main `eb2fd66`).
