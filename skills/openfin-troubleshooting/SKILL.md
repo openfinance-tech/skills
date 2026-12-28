@@ -3,7 +3,7 @@ name: openfin-troubleshooting
 author: OpenFinance
 homepage: https://openfinance.tech
 license: Proprietary
-version: 1.0.2
+version: 1.0.3
 description: Error → fix lookup for the OpenFinance backend (Polymarket, Relay, Hyperliquid, Solana RPC, account-setup). Use the moment a call fails or returns an unexpected status. Triggers on the error signatures verbatim or paraphrased — Polymarket — "maker address not allowed", post-migration balance/allowance both reading 0, "allowance max but CLOB returns 0", "tick size", "order size below minimum"; Relay — "InstructionFallbackNotFound / Custom:101", "Blockhash not found", "401 No valid authorization signatures" or 412 on Solana execute, "User has no Solana wallet provisioned", "topupGas forced off"; Hyperliquid — "Insufficient margin / account value too low", "withdrawal not arriving on Arbitrum", WebSocket stale data, "price out of bounds". Data calls — "DATA_CREDITS_EXHAUSTED", "DATA_FREE_LIMIT_REACHED", "BILLING_UNAVAILABLE", "out of credits for data calls". Read this BEFORE assuming a bug.
 ---
 
@@ -54,6 +54,11 @@ explicitly.
 
 Polymarket requires ~$1 USDC notional. Bump `size` so
 `price * size >= 1`.
+
+### `401` on `GET /agent/polymarket/events` or `/markets`
+
+These two lists need `x-api-key` (a read-only key is enough). Search and
+single events or markets stay public.
 
 ## Relay
 
@@ -143,12 +148,19 @@ in-band; cross the book aggressively but inside the band.
 
 Hyperliquid limits our server's requests per minute, and the backend keeps
 reads inside it so orders always go through. "...your share..." means this
-user has used a third of it in the last minute (the website, API keys and
-MCP count together): wait up to a minute, and poll less often (an account
-read is kept 5 s anyway). Otherwise the whole server is busy: wait a few
-seconds and retry once. Orders, cancels and transfers are never refused
-for this. A `504` `HYPERLIQUID_TIMEOUT` means Hyperliquid didn't answer
-within 10 s.
+user has used a third of it in the last minute while the server was busy
+(the website, API keys and MCP count together); otherwise the whole server
+is busy. Either way the message, `retryAfter` and the `Retry-After` header
+say how many seconds to wait at least: wait that long, retry once, and poll
+less often (an account read is kept 5 s anyway). Orders, cancels and
+transfers are never refused for this. A `504` `HYPERLIQUID_TIMEOUT` means
+Hyperliquid didn't answer within 10 s.
+
+### `400` "At most 100 orders per request" (or cancels)
+
+One `POST /agent/trading/orders` or `DELETE /agent/trading/orders` takes at
+most 100 items. Nothing was sent: split the list and send the rest in
+further requests.
 
 ### WebSocket data stale
 
