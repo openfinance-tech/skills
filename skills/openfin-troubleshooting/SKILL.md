@@ -55,6 +55,11 @@ explicitly.
 Polymarket requires ~$1 USDC notional. Bump `size` so
 `price * size >= 1`.
 
+### `401` on `GET /agent/polymarket/events` or `/markets`
+
+These two lists need `x-api-key` (a read-only key is enough). Search and
+single events or markets stay public.
+
 ## Relay
 
 ### `InstructionFallbackNotFound (Custom:101)` on Solana execute
@@ -156,13 +161,6 @@ Hyperliquid didn't answer within 10 s.
 One `POST /agent/trading/orders` or `DELETE /agent/trading/orders` takes at
 most 100 items. Nothing was sent: split the list and send the rest in
 further requests.
-
-### `401` on `GET /agent/polymarket/events` or `/markets`
-
-These two lists need `x-api-key` (a read-only key is enough). Search and
-single events or markets stay public. A `503` with `large_read_busy`: wait
-`Retry-After` seconds and ask again. Keep `limit` at 5 or under on
-`/events`: one event can be 0.5 MB.
 
 ### WebSocket data stale
 

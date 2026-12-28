@@ -180,12 +180,9 @@ accepts `"u"`; `"i"` and `"p"` return 400.
   say so rather than reporting that dex as empty. Account reads are kept 5 s
   (the abstraction mode 5 minutes), and are fresh straight after the user's
   own trade or transfer through OpenFinance. A 503 `HYPERLIQUID_BUSY`
-  means our Hyperliquid request limit is used up: if its message says
-  "your share", this user (website, API keys and MCP together) has read a
-  lot in the last minute while the server was busy. Either way the
-  message, `retryAfter` and the `Retry-After` header say how many seconds
-  to wait at least: wait that long, then retry once. Don't poll faster
-  than every 5 seconds: account reads within 5 s get the same answer.
+  means our Hyperliquid request limit is used up: wait at least the
+  seconds in `retryAfter` (also the `Retry-After` header), then retry
+  once. Don't poll faster than every 5 seconds.
 
   > **Note**: `GET /agent/trading/account/spot` is removed. The spot
   > slice is in `spotClearinghouseState` of the same `/account`
@@ -469,8 +466,7 @@ All four below accept `?address=0x…` to read another wallet's data.
 - **`DELETE /agent/trading/orders`** body `{cancels: [{coin, o}]}` —
   `coin` = the market name from the open order, `o` = order ID (`a`,
   the numeric id, still works). Batch-cancellable, at most 100 cancels
-  per request: more is refused with `400` before anything is sent, so
-  split the rest into further requests.
+  per request (same rule as placing).
 - **`PUT /agent/trading/orders/:oid`** body `{order: {…}}` — Modify;
   same order shape as place.
 
